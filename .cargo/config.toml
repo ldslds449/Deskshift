@@ -1,0 +1,4 @@
+# Link the C runtime statically: the installer ships no VC++ redistributable,
+# so VCRUNTIME140.dll may be missing on a clean PC.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

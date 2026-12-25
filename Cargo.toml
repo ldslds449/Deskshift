@@ -1,0 +1,28 @@
+[package]
+name = "deskshift"
+version = "0.1.0"
+edition = "2024"
+description = "Switch Windows display configurations based on which physical keyboard or mouse is in use"
+license = "MIT"
+
+[build-dependencies]
+embed-resource = "3.0.12"
+
+[dependencies]
+raw-window-handle = "0.6.2"
+image = { version = "0.25.10", default-features = false, features = ["ico"] }
+anyhow = "1.0.105"
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+windows = { version = "0.101.0", features = ["Win32_Foundation", "Win32_UI_Input", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_Devices_Display", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_Console", "Win32_UI_Shell", "Win32_System_Registry", "Win32_System_Power", "Win32_UI_HiDpi", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell_PropertiesSystem", "Win32_Devices_FunctionDiscovery", "Win32_System_Variant", "Win32_System_TaskScheduler", "Win32_System_Ole"] }
+windows-core = "0.101.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
