@@ -16,7 +16,7 @@ WizardStyle=modern
 SetupIconFile=assets\deskshift.ico
 UninstallDisplayIcon={app}\deskshift.exe
 OutputDir=target\installer
-OutputBaseFilename=DeskShift-{#Version}-x64-Setup
+OutputBaseFilename=DeskShift-{#Version}-windows-x64-setup
 Compression=lzma2
 SolidCompression=yes
 ; Startup can also be changed in the app: show its real state, not the last choice.

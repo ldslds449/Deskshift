@@ -1,0 +1,73 @@
+name: Package
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test
+        run: cargo test --locked
+
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # The C runtime is linked statically, see .cargo/config.toml.
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Read the version
+        id: version
+        run: |
+          $version = (cargo metadata --no-deps --locked --format-version 1 | ConvertFrom-Json).packages[0].version
+          if (-not $version) { throw "No version in Cargo.toml" }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+      # Inno Setup 6 is part of the runner image.
+      - name: Build the installer
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=$env:VERSION" DeskShift.iss
+
+      - name: Build the portable archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $name = "DeskShift-$env:VERSION-windows-x64-portable"
+          $dir = "target\portable\$name"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Copy-Item target\release\deskshift.exe, target\release\deskshift-cli.exe $dir
+          Copy-Item LICENSE "$dir\LICENSE.txt"
+          Compress-Archive -Path $dir -DestinationPath "target\portable\$name.zip" -Force
+
+      # Uploaded as they are: the default would put each file in another zip.
+      - name: Upload the installer
+        uses: actions/upload-artifact@v7
+        with:
+          path: target/installer/DeskShift-${{ steps.version.outputs.version }}-windows-x64-setup.exe
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload the portable archive
+        uses: actions/upload-artifact@v7
+        with:
+          path: target/portable/DeskShift-${{ steps.version.outputs.version }}-windows-x64-portable.zip
+          archive: false
+          if-no-files-found: error
