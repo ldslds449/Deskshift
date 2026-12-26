@@ -3,6 +3,8 @@ name: Package
 on:
   push:
     branches: [main]
+    # Published as a release.
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
   workflow_dispatch:
 
@@ -28,16 +30,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # The C runtime is linked statically, see .cargo/config.toml.
-      - name: Build
-        run: cargo build --release --locked
-
       - name: Read the version
         id: version
         run: |
           $version = (cargo metadata --no-deps --locked --format-version 1 | ConvertFrom-Json).packages[0].version
           if (-not $version) { throw "No version in Cargo.toml" }
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match version $version in Cargo.toml"
+          }
           "version=$version" >> $env:GITHUB_OUTPUT
+
+      # The C runtime is linked statically, see .cargo/config.toml.
+      - name: Build
+        run: cargo build --release --locked
 
       # Inno Setup 6 is part of the runner image.
       - name: Build the installer
@@ -71,3 +76,32 @@ jobs:
           path: target/portable/DeskShift-${{ steps.version.outputs.version }}-windows-x64-portable.zip
           archive: false
           if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [test, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # Keep the portable archive zipped.
+      - uses: actions/download-artifact@v8
+        with:
+          path: files
+          merge-multiple: true
+          skip-decompress: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd files
+          name="DeskShift-${GITHUB_REF_NAME#v}-windows-x64"
+          sha256sum "$name-setup.exe" "$name-portable.zip" > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "DeskShift ${GITHUB_REF_NAME#v}" \
+            --notes "For Windows 10 and 11 (x64): \`$name-setup.exe\` installs DeskShift, \`$name-portable.zip\` runs without installing." \
+            --generate-notes \
+            "$name-setup.exe" "$name-portable.zip" SHA256SUMS.txt

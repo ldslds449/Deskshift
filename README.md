@@ -49,7 +49,13 @@ You create a **profile** for each setup. It says *when* to switch and *what* to 
 
 ## Install
 
-You need Windows 10 or 11 (x64) and [Rust](https://rustup.rs) stable with the MSVC toolchain.
+Download the installer or the portable archive for Windows 10 or 11 (x64) from
+[Releases](https://github.com/ldslds449/Deskshift/releases). The portable version also
+keeps its settings in `%APPDATA%\DeskShift`.
+
+### Build it yourself
+
+You need [Rust](https://rustup.rs) stable with the MSVC toolchain.
 
 ```powershell
 cargo build --release
