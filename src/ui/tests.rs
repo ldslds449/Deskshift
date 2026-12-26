@@ -158,10 +158,13 @@ fn check_settings_layouts() {
             off_again: false,
         })
         .collect();
-    p.audio_output = Some(audio::AudioEndpoint {
-        id: "missing".into(),
-        name: "Long audio device name ".repeat(10),
-    });
+    p.audio_output = (0..3)
+        .map(|i| audio::AudioEndpoint {
+            id: format!("missing {i}"),
+            name: "Long audio device name ".repeat(10),
+        })
+        .collect();
+    p.audio_input = p.audio_output[..1].to_vec();
     app.config.rules = vec![Rule::device("", RuleEvent::Connected, "mouse", "Desk")];
     app.config.rules[0].at_startup = true;
     p.display = Some(crate::display::DisplayLayout {

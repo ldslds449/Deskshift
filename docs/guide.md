@@ -222,7 +222,13 @@ input device**, then pick one from the list. They are applied after the display 
 for every role (default, multimedia and communications), so Teams /
 Discord follow as well.
 
-- If the device isn't connected, DeskShift waits up to 2 s (HDMI /
+- To always use one device, choose only that one. To have alternatives, click
+  **+ Add fallback** and sort the list with **↑** and **↓**: the first device that is
+  connected is used. A device has to be connected when you add it.
+- The list is checked when the profile runs, and for about 8 s after a display or input
+  switch. So a preferred device that appears late is still selected, but plugging in a
+  headset later doesn't change anything. Use a **Device plugged in** trigger for that.
+- If none of the devices is connected, DeskShift waits up to 2 s (HDMI /
   DisplayPort audio appears a moment after its display is enabled), then
   skips it and shows a notification. A missing headset never fails or
   rolls back the display switch.
@@ -241,7 +247,8 @@ Discord follow as well.
 
 CLI: `deskshift-cli audio` lists devices (`*` = default),
 `set-audio <output|input> <dev>` switches now, and
-`map-audio <profile> <output|input> <dev|none>` stores it in a profile.
+`map-audio <profile> <output|input> <dev>...` stores one or more, in order, in a profile
+(`none` removes them).
 
 Windows has no documented API for changing the default audio device.
 DeskShift uses `IPolicyConfig`, the undocumented COM interface used by the

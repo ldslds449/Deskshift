@@ -150,3 +150,20 @@ fn a_failed_switch_keeps_the_audio_too() {
     s.check_audio(Instant::now());
     assert_eq!(default(&a), "{A}");
 }
+
+#[test]
+fn the_list_is_followed_while_devices_come_and_go() {
+    let mut c = audio_list(&["{HDMI}", "{B}", "{A}"], true);
+    c.settings.keep_audio = false;
+    let (mut s, a) = start(&c);
+    switch(&mut s, "Sound");
+    assert_eq!(default(&a), "{B}");
+    // The preferred one appears late.
+    a.windows_changes(&["{A}", "{B}", "{HDMI}"], "{B}");
+    s.check_audio(Instant::now());
+    assert_eq!(default(&a), "{HDMI}");
+    // It leaves again and Windows picks another one than the list.
+    a.windows_changes(&["{A}", "{B}"], "{A}");
+    s.check_audio(Instant::now());
+    assert_eq!(default(&a), "{B}");
+}

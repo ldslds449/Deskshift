@@ -56,8 +56,9 @@ AUDIO (default devices):
   audio                   List playback / recording devices (* = default)
   set-audio <output|input> <dev>
                           Make <dev> the default device now
-  map-audio <profile> <output|input> <dev|none>
-                          Make <profile> select <dev> as the default
+  map-audio <profile> <output|input> <dev>... | none
+                          Make <profile> select <dev> as the default. With
+                          several, the first connected one is used
   <dev> = number from `audio`, part of the name, or the endpoint id
 
 RULES:
@@ -118,6 +119,17 @@ y = 0
 rotation = 0           # 0, 90, 180, 270
 refresh = { num = 60000, den = 1001 }   # 59.94 Hz
 # ...plus exact signal timing, captured automatically
+
+[[profiles.audio_output]]   # the first connected one is used
+id = "{0.0.0.00000000}.{...}"
+name = "Headset"
+
+[[profiles.audio_output]]   # used if the headset is not connected
+id = "{0.0.0.00000000}.{...}"
+name = "Speakers"
 ```
+
+`audio_input` works the same way. A single `[profiles.audio_output]`, as written by older
+versions, still loads.
 
 Triggers are `[[rules]]` entries, described in the [user guide](guide.md#triggers).

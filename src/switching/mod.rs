@@ -7,7 +7,7 @@
 mod audio_watch;
 pub(crate) mod plan;
 mod temporary;
-use crate::audio::{AudioController, AudioFlow, Resolved, resolve};
+use crate::audio::{AudioController, AudioFlow, Resolved, available};
 use crate::config::{Config, MonitorInput, Profile, SafeSetup};
 use crate::display::mccs::InputSource;
 use crate::display::{DisplayController, DisplayLayout, Projection, settled};
@@ -665,12 +665,12 @@ impl<D: DisplayController> Switcher<D> {
             }
         }
         let audio = Profile {
-            audio_output: safety.audio_output,
-            audio_input: safety.audio_input,
+            audio_output: safety.audio_output.into_iter().collect(),
+            audio_input: safety.audio_input.into_iter().collect(),
             ..Default::default()
         };
         problems.extend(self.apply_audio(&audio, AUDIO_WAIT, None));
-        self.watch_audio(before, |flow| audio.audio(flow).cloned(), &[]);
+        self.watch_audio(before, |flow| audio.audio(flow).to_vec(), &[]);
         self.projected = None;
         self.handled = Handled::default();
         self.engine.restored(Instant::now());
@@ -729,7 +729,7 @@ impl<D: DisplayController> Switcher<D> {
                 };
                 let warnings = self.apply_audio(&profile, wait, temporary.as_mut());
                 if affects_audio {
-                    self.watch_audio(before, |flow| profile.audio(flow).cloned(), &[]);
+                    self.watch_audio(before, |flow| profile.audio(flow).to_vec(), &[]);
                 }
                 self.temporary = temporary;
                 for w in &warnings {
@@ -746,7 +746,7 @@ impl<D: DisplayController> Switcher<D> {
                     }
                 }
                 if affects_audio {
-                    self.watch_audio(before, |_| None, &[]);
+                    self.watch_audio(before, |_| Vec::new(), &[]);
                 }
                 SwitchOutcome::Failed { to, error }
             }
@@ -1045,8 +1045,9 @@ impl<D: DisplayController> Switcher<D> {
         Ok(())
     }
 
-    /// Select the profile's default audio devices. Returns warnings.
-    /// Missing devices are polled until `wait` has passed (one deadline for
+    /// Select the profile's default audio devices: for each flow the first
+    /// one that is present. Returns warnings.
+    /// If none is, they are polled until `wait` has passed (one deadline for
     /// both flows; this runs on the service's message-loop thread).
     fn apply_audio(
         &mut self,
@@ -1060,51 +1061,61 @@ impl<D: DisplayController> Switcher<D> {
         };
         let deadline = Instant::now() + wait;
         for flow in [AudioFlow::Output, AudioFlow::Input] {
-            let Some(want) = p.audio(flow) else { continue };
-            let label = if want.name.is_empty() {
-                want.id.clone()
-            } else {
-                want.name.clone()
-            };
-            let found = loop {
+            let choices = p.audio(flow);
+            if choices.is_empty() {
+                continue;
+            }
+            // Don't wait for a better one while any is present: if it appears
+            // late, `check_audio` selects it.
+            let present = loop {
                 match audio.list(flow) {
-                    Ok(present) => {
-                        if let Some(r) = resolve(&present, want) {
-                            break Ok(r);
-                        }
+                    Ok(present) if available(&present, choices).next().is_some() => {
+                        break Ok(present);
                     }
+                    Ok(_) => {}
                     Err(e) => break Err(format!("cannot list audio {flow} devices: {e:#}")),
                 }
                 if Instant::now() >= deadline {
-                    break Err(format!("audio {flow} '{label}' is not connected"));
+                    let names: Vec<_> =
+                        choices.iter().map(|c| format!("'{}'", c.label())).collect();
+                    break Err(match names.as_slice() {
+                        [one] => format!("audio {flow} {one} is not connected"),
+                        _ => format!("no audio {flow} is connected of {}", names.join(", ")),
+                    });
                 }
                 std::thread::sleep(Duration::from_millis(250));
             };
-            match found {
-                Ok(r) => {
-                    if let Resolved::ByName(_) = r {
-                        tracing::warn!("audio {flow} '{label}': id changed, matched by name");
-                    }
-                    let id = Some(r.id());
-                    if audio
-                        .defaults(flow)
-                        .is_ok_and(|now| now.iter().all(|d| d.as_deref() == id))
-                    {
-                        tracing::info!("default audio {flow} is already {label}");
-                        continue;
-                    }
-                    match audio.set_default(flow, r.id()) {
-                        Ok(()) => tracing::info!("default audio {flow}: {label}"),
-                        Err(e) => {
-                            warnings.push(format!("could not select audio {flow} '{label}': {e:#}"))
-                        }
-                    }
-                }
+            let present = match present {
+                Ok(present) => present,
                 Err(w) => {
                     if let Some(t) = temporary.as_mut() {
                         t.audio.retain(|(f, _)| *f != flow);
                     }
                     warnings.push(w);
+                    continue;
+                }
+            };
+            for (choice, r) in available(&present, choices) {
+                let label = choice.label();
+                if let Resolved::ByName(_) = r {
+                    tracing::warn!("audio {flow} '{label}': id changed, matched by name");
+                }
+                let id = Some(r.id());
+                if audio
+                    .defaults(flow)
+                    .is_ok_and(|now| now.iter().all(|d| d.as_deref() == id))
+                {
+                    tracing::info!("default audio {flow} is already {label}");
+                    break;
+                }
+                match audio.set_default(flow, r.id()) {
+                    Ok(()) => {
+                        tracing::info!("default audio {flow}: {label}");
+                        break;
+                    }
+                    Err(e) => {
+                        warnings.push(format!("could not select audio {flow} '{label}': {e:#}"))
+                    }
                 }
             }
         }

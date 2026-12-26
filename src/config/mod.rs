@@ -141,17 +141,42 @@ pub struct Profile {
     /// no visible display (all its monitors switched to other inputs).
     #[serde(default, skip_serializing_if = "is_false")]
     pub allow_no_display: bool,
-    /// Default playback device to select when this profile activates.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audio_output: Option<AudioEndpoint>,
-    /// Default recording device to select when this profile activates.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub audio_input: Option<AudioEndpoint>,
+    /// Default playback device to select when this profile activates: the
+    /// first of these that is connected.
+    #[serde(
+        default,
+        deserialize_with = "one_or_many",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub audio_output: Vec<AudioEndpoint>,
+    /// The same for the default recording device.
+    #[serde(
+        default,
+        deserialize_with = "one_or_many",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub audio_input: Vec<AudioEndpoint>,
     /// Old location of a profile hotkey (before hotkeys became triggers).
     /// Still read so existing files keep working; [`Config::load`] moves
     /// it into a hotkey trigger and it is never written back.
     #[serde(default, rename = "hotkey", skip_serializing)]
     pub legacy_hotkey: Option<Hotkey>,
+}
+
+/// Older files have a single audio device instead of a list.
+fn one_or_many<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Vec<AudioEndpoint>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Devices {
+        Many(Vec<AudioEndpoint>),
+        One(AudioEndpoint),
+    }
+    Ok(match Devices::deserialize(d)? {
+        Devices::Many(list) => list,
+        Devices::One(device) => vec![device],
+    })
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -557,17 +582,18 @@ impl Profile {
     }
 
     pub fn has_audio(&self) -> bool {
-        self.audio_output.is_some() || self.audio_input.is_some()
+        !self.audio_output.is_empty() || !self.audio_input.is_empty()
     }
 
-    pub fn audio(&self, flow: AudioFlow) -> Option<&AudioEndpoint> {
+    /// Devices to select, most wanted first. Empty: don't change it.
+    pub fn audio(&self, flow: AudioFlow) -> &[AudioEndpoint] {
         match flow {
-            AudioFlow::Output => self.audio_output.as_ref(),
-            AudioFlow::Input => self.audio_input.as_ref(),
+            AudioFlow::Output => &self.audio_output,
+            AudioFlow::Input => &self.audio_input,
         }
     }
 
-    pub fn audio_mut(&mut self, flow: AudioFlow) -> &mut Option<AudioEndpoint> {
+    pub fn audio_mut(&mut self, flow: AudioFlow) -> &mut Vec<AudioEndpoint> {
         match flow {
             AudioFlow::Output => &mut self.audio_output,
             AudioFlow::Input => &mut self.audio_input,
@@ -689,8 +715,8 @@ impl Config {
             self.safety = Some(SafeSetup {
                 // A layout that leaves displays alone is not a complete one.
                 display: p.display.clone().filter(|_| p.keep_displays.is_empty()),
-                audio_output: p.audio_output.clone(),
-                audio_input: p.audio_input.clone(),
+                audio_output: p.audio_output.first().cloned(),
+                audio_input: p.audio_input.first().cloned(),
             });
         }
         // The old global setting becomes each "used" trigger's own.

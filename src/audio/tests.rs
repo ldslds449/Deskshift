@@ -33,4 +33,10 @@ fn resolves_by_id_then_unique_name() {
     assert_eq!(resolve(&present, &ep("{gone}", "Monitor")), None);
     assert_eq!(resolve(&present, &ep("{gone}", "")), None);
     assert_eq!(resolve(&present, &ep("{gone}", "Nope")), None);
+    // The order of the choices counts, not that of the devices.
+    let choices = [ep("{gone}", ""), ep("{C}", ""), ep("{A}", "")];
+    let ids: Vec<_> = available(&present, &choices)
+        .map(|(_, r)| r.id().to_owned())
+        .collect();
+    assert_eq!(ids, ["{C}", "{A}"]);
 }

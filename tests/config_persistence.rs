@@ -72,17 +72,23 @@ fn sample() -> Config {
         input: InputSource(0x1B),
     });
     laptop.allow_no_display = true;
-    laptop.audio_output = Some(deskshift::config::AudioEndpoint {
-        id: "{0.0.0.00000000}.{abc}".into(),
-        name: "喇叭 (Audio A)".into(),
-    });
-    laptop.audio_input = Some(deskshift::config::AudioEndpoint {
+    laptop.audio_output = vec![
+        deskshift::config::AudioEndpoint {
+            id: "{0.0.0.00000000}.{abc}".into(),
+            name: "喇叭 (Audio A)".into(),
+        },
+        deskshift::config::AudioEndpoint {
+            id: "{0.0.0.00000000}.{aaa}".into(),
+            name: "Audio B".into(),
+        },
+    ];
+    laptop.audio_input = vec![deskshift::config::AudioEndpoint {
         id: "{0.0.1.00000000}.{def}".into(),
         name: String::new(),
-    });
+    }];
     c.safety = Some(deskshift::config::SafeSetup {
         display: c.profiles[0].display.clone(),
-        audio_output: laptop.audio_output.clone(),
+        audio_output: laptop.audio_output.first().cloned(),
         audio_input: None,
     });
     c.profiles.push(laptop);
@@ -346,4 +352,19 @@ fn old_global_timing_moves_to_the_profiles() {
         !text.split("[[profiles]]").next().unwrap().contains("_ms"),
         "{text}"
     );
+}
+
+#[test]
+fn a_single_audio_device_of_older_files_becomes_a_list() {
+    let path = temp_path("audio");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let old = "[[profiles]]\nname = \"X\"\n\n[profiles.audio_output]\nid = \"{a}\"\nname = \"Speakers\"\n\n[profiles.audio_input]\nid = \"{m}\"\n";
+    std::fs::write(&path, old).unwrap();
+    let c = Config::load(&path).unwrap();
+    let p = &c.profiles[0];
+    assert_eq!(p.audio_output.len(), 1);
+    assert_eq!(p.audio_output[0].name, "Speakers");
+    assert_eq!(p.audio_input[0].id, "{m}");
+    c.save(&path).unwrap();
+    assert_eq!(Config::load(&path).unwrap(), c);
 }

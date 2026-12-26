@@ -4,7 +4,7 @@
 //! seconds after the switch, and Windows then changes the defaults on its own.
 
 use super::{AudioFlow, DisplayController, Duration, Instant, Switcher};
-use crate::audio::{AudioEndpoint, resolve};
+use crate::audio::{AudioEndpoint, available};
 
 /// How long after a switch audio devices may still come and go.
 const WATCH: Duration = Duration::from_secs(8);
@@ -27,8 +27,8 @@ pub(super) struct Before {
 }
 
 enum Want {
-    /// Chosen in the profile.
-    Device(AudioEndpoint),
+    /// Chosen in the profile: the first of these that is present.
+    Devices(Vec<AudioEndpoint>),
     /// Per role, the first of these that is present.
     Roles(Vec<Roles>),
 }
@@ -86,19 +86,20 @@ impl<D: DisplayController> Switcher<D> {
         Some((now, present))
     }
 
-    /// Watch the defaults for a while. `device`: the one the profile selects.
+    /// Watch the defaults for a while. `devices`: the ones the profile selects.
     /// `restored`: the defaults a temporary switch puts back. Flows with
     /// neither keep their device, if that is wanted.
     pub(super) fn watch_audio(
         &mut self,
         before: Vec<Before>,
-        device: impl Fn(AudioFlow) -> Option<AudioEndpoint>,
+        devices: impl Fn(AudioFlow) -> Vec<AudioEndpoint>,
         restored: &[(AudioFlow, Roles)],
     ) {
         let mut items = Vec::new();
         for b in before {
-            let want = if let Some(d) = device(b.flow) {
-                Want::Device(d)
+            let chosen = devices(b.flow);
+            let want = if !chosen.is_empty() {
+                Want::Devices(chosen)
             } else if let Some((_, ids)) = restored.iter().find(|(f, _)| *f == b.flow) {
                 Want::Roles(vec![ids.clone()])
             } else if self.keep_audio {
@@ -146,9 +147,10 @@ impl<D: DisplayController> Switcher<D> {
             };
             let is_present = |id: &String| item.present.contains(id);
             let mut ids: Roles = match &item.want {
-                Want::Device(d) => {
-                    let found = audio.list(item.flow).ok().and_then(|l| resolve(&l, d));
-                    [(); 3].map(|()| found.as_ref().map(|r| r.id().to_owned()))
+                Want::Devices(choices) => {
+                    let list = audio.list(item.flow).unwrap_or_default();
+                    let found = available(&list, choices).next();
+                    [(); 3].map(|()| found.as_ref().map(|(_, r)| r.id().to_owned()))
                 }
                 Want::Roles(choices) => [0, 1, 2].map(|r| {
                     choices

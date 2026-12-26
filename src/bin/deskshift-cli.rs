@@ -18,7 +18,7 @@ fn main() {
 mod app {
     use anyhow::{Context, Result, bail};
     use deskshift::audio::win32::{self as aud, Win32Audio};
-    use deskshift::audio::{AudioDeviceInfo, AudioFlow};
+    use deskshift::audio::{AudioDeviceInfo, AudioEndpoint, AudioFlow};
     use deskshift::config::{Config, Hotkey, MonitorInput, Rule, RuleEvent};
     use deskshift::display::ddc;
     use deskshift::display::mccs::InputSource;
@@ -72,8 +72,9 @@ AUDIO (default devices):
   audio                   List playback / recording devices (* = default)
   set-audio <output|input> <dev>
                           Make <dev> the default device now
-  map-audio <profile> <output|input> <dev|none>
-                          Make <profile> select <dev> as the default
+  map-audio <profile> <output|input> <dev>... | none
+                          Make <profile> select <dev> as the default. With
+                          several, the first connected one is used
   <dev> = number from `audio`, part of the name, or the endpoint id
 
 RULES:
@@ -427,14 +428,17 @@ Config file: %APPDATA%\\DeskShift\\config.toml";
                 );
             }
             for flow in [AudioFlow::Output, AudioFlow::Input] {
-                if let Some(a) = p.audio(flow) {
-                    let present = aud::list(flow).unwrap_or_default();
-                    let state = if deskshift::audio::resolve(&present, a).is_some() {
-                        "connected"
-                    } else {
-                        "NOT connected"
-                    };
-                    println!("Would make '{}' the default {flow} ({state}).", a.name);
+                let choices = p.audio(flow);
+                if choices.is_empty() {
+                    continue;
+                }
+                let present = aud::list(flow).unwrap_or_default();
+                match deskshift::audio::available(&present, choices).next() {
+                    Some((a, _)) => println!("Would make '{}' the default {flow}.", a.label()),
+                    None => println!(
+                        "Would not change the default {flow}: '{}' NOT connected.",
+                        audio_names(choices)
+                    ),
                 }
             }
             return Ok(());
@@ -768,28 +772,47 @@ Config file: %APPDATA%\\DeskShift\\config.toml";
         Ok(())
     }
 
+    const MAP_AUDIO_USAGE: &str = "usage: map-audio <profile> <output|input> <device>... | none";
+
+    fn audio_names(list: &[AudioEndpoint]) -> String {
+        let names: Vec<_> = list.iter().map(AudioEndpoint::label).collect();
+        names.join(" > ")
+    }
+
     fn cmd_map_audio(config_path: &Path, rest: &[String]) -> Result<()> {
-        let [profile, flow, dev] = rest else {
-            bail!("usage: map-audio <profile> <output|input> <device|none>")
+        let [profile, flow, devs @ ..] = rest else {
+            bail!("{MAP_AUDIO_USAGE}")
         };
+        if devs.is_empty() {
+            bail!("{MAP_AUDIO_USAGE}")
+        }
         let flow = parse_flow(flow)?;
         let mut config = Config::load(config_path)?;
         if config.profile(profile).is_none() {
             bail!("no profile named '{profile}'");
         }
-        let ep = if dev.eq_ignore_ascii_case("none") {
-            None
-        } else {
-            Some(find_audio(flow, dev)?.endpoint())
-        };
+        let mut list: Vec<AudioEndpoint> = Vec::new();
+        if !matches!(devs, [one] if one.eq_ignore_ascii_case("none")) {
+            for dev in devs {
+                let ep = find_audio(flow, dev)?.endpoint();
+                if list.iter().any(|l| l.id == ep.id) {
+                    bail!("'{}' is listed twice", ep.name);
+                }
+                list.push(ep);
+            }
+        }
         let p = config.profile_mut_or_create(profile);
-        *p.audio_mut(flow) = ep.clone();
+        *p.audio_mut(flow) = list.clone();
         let name = p.name.clone();
         config.save(config_path)?;
         platform::notify_config_changed();
-        match ep {
-            Some(ep) => println!("'{name}' will select {} as the default {flow}.", ep.name),
-            None => println!("'{name}' no longer changes the {flow} device."),
+        match list.as_slice() {
+            [] => println!("'{name}' no longer changes the {flow} device."),
+            [one] => println!("'{name}' will select {} as the default {flow}.", one.name),
+            _ => println!(
+                "'{name}' will select the first connected {flow} of: {}",
+                audio_names(&list)
+            ),
         }
         Ok(())
     }
@@ -948,8 +971,9 @@ Config file: %APPDATA%\\DeskShift\\config.toml";
                 );
             }
             for flow in [AudioFlow::Output, AudioFlow::Input] {
-                if let Some(a) = p.audio(flow) {
-                    println!("  audio   {flow}: {}", a.name);
+                let choices = p.audio(flow);
+                if !choices.is_empty() {
+                    println!("  audio   {flow}: {}", audio_names(choices));
                 }
             }
         }

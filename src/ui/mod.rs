@@ -159,7 +159,7 @@ enum Action {
     SetRuleDevice(usize, String),
     SetAllowNoDisplay(usize, bool),
     AddAudio(usize, AudioFlow),
-    SetAudio(usize, AudioFlow, Option<audio::AudioEndpoint>),
+    SetAudio(usize, AudioFlow, Vec<audio::AudioEndpoint>),
 }
 
 struct SettingsApp {
@@ -1142,11 +1142,11 @@ impl SettingsApp {
                     &self.audio_in
                 };
                 match present.iter().find(|d| d.is_default).or(present.first()) {
-                    Some(d) => *self.config.profiles[i].audio_mut(flow) = Some(d.endpoint()),
+                    Some(d) => *self.config.profiles[i].audio_mut(flow) = vec![d.endpoint()],
                     None => self.set_status(format!("No audio {flow} devices found."), true),
                 }
             }
-            Action::SetAudio(i, flow, ep) => *self.config.profiles[i].audio_mut(flow) = ep,
+            Action::SetAudio(i, flow, list) => *self.config.profiles[i].audio_mut(flow) = list,
             Action::DeleteRule(k) => {
                 self.config.rules.remove(k);
                 self.forget_rule_indices();
@@ -1629,8 +1629,9 @@ impl SettingsApp {
                 });
             }
             for flow in [AudioFlow::Output, AudioFlow::Input] {
-                if let Some(ep) = p.audio(flow) {
-                    item_row(ui, |ui| self.audio_row(ui, i, flow, ep, actions));
+                let choices = p.audio(flow);
+                if !choices.is_empty() {
+                    item_row(ui, |ui| self.audio_rows(ui, i, flow, choices, actions));
                 }
             }
             ui.menu_button("+ Add action", |ui| {
@@ -1663,7 +1664,7 @@ impl SettingsApp {
                         "Audio input device"
                     };
                     if ui
-                        .add_enabled(p.audio(flow).is_none(), egui::Button::new(label))
+                        .add_enabled(p.audio(flow).is_empty(), egui::Button::new(label))
                         .clicked()
                     {
                         actions.push(Action::AddAudio(i, flow));
@@ -1674,64 +1675,144 @@ impl SettingsApp {
         });
     }
 
-    fn audio_row(
+    /// The devices of one flow, most wanted first.
+    fn audio_rows(
         &self,
         ui: &mut egui::Ui,
         i: usize,
         flow: AudioFlow,
-        ep: &audio::AudioEndpoint,
+        choices: &[audio::AudioEndpoint],
         actions: &mut Vec<Action>,
     ) {
-        let present = if flow == AudioFlow::Output {
-            &self.audio_out
+        let (title, present) = if flow == AudioFlow::Output {
+            ("Audio output", &self.audio_out)
         } else {
-            &self.audio_in
+            ("Audio input", &self.audio_in)
         };
-        let remove = trailing_row(
-            ui,
-            |ui| delete_button(ui, "Remove").clicked(),
-            |ui| {
-                row_label(
-                    ui,
-                    if flow == AudioFlow::Output {
-                        "Audio output"
-                    } else {
-                        "Audio input"
-                    },
-                );
-                let connected = audio::resolve(present, ep).is_some();
-                let text = if connected {
-                    RichText::new(&ep.name)
-                } else {
-                    RichText::new(format!("{} (not connected)", ep.name)).color(WARN)
-                };
-                egui::ComboBox::from_id_salt(("audio", i, flow == AudioFlow::Output))
-                    .selected_text(text)
-                    .width(ui.max_rect().width().min(320.0))
-                    .truncate()
-                    .show_ui(ui, |ui| {
-                        for d in present {
-                            let selected = ep.id.eq_ignore_ascii_case(&d.id);
-                            let label = if d.is_default {
-                                format!("{}  (current)", d.name)
-                            } else {
-                                d.name.clone()
-                            };
-                            if ui.selectable_label(selected, label).clicked() {
-                                actions.push(Action::SetAudio(i, flow, Some(d.endpoint())));
+        let several = choices.len() > 1;
+        // The one a switch would select now.
+        let first = choices
+            .iter()
+            .position(|c| audio::resolve(present, c).is_some());
+        let listed = |d: &AudioDeviceInfo| {
+            choices
+                .iter()
+                .any(|c| audio::resolve(present, c).is_some_and(|r| r.id() == d.id))
+        };
+        let device_name = |d: &AudioDeviceInfo| {
+            if d.is_default {
+                format!("{}  (current)", d.name)
+            } else {
+                d.name.clone()
+            }
+        };
+        if several {
+            row_label(ui, title);
+            ui.weak("The first connected device is used.");
+        }
+        let mut change = None;
+        for (n, ep) in choices.iter().enumerate() {
+            let name = if several {
+                format!("{title} {}", n + 1)
+            } else {
+                title.to_owned()
+            };
+            let edited = trailing_row(
+                ui,
+                |ui| {
+                    let mut edited = None;
+                    if delete_button(ui, "Remove").clicked() {
+                        let mut list = choices.to_vec();
+                        list.remove(n);
+                        edited = Some(list);
+                    }
+                    if several {
+                        // Right to left.
+                        for (icon, tip, enabled, to) in [
+                            ("↓", "Move down", n + 1 < choices.len(), n + 1),
+                            ("↑", "Move up", n > 0, n.wrapping_sub(1)),
+                        ] {
+                            let size = egui::vec2(32.0, ui.spacing().interact_size.y);
+                            if ui
+                                .add_enabled_ui(enabled, |ui| {
+                                    ui.add_sized(size, egui::Button::new(icon))
+                                })
+                                .inner
+                                .on_hover_text(tip)
+                                .accessible_name(format!("{tip}: {name}"))
+                                .clicked()
+                            {
+                                let mut list = choices.to_vec();
+                                list.swap(n, to);
+                                edited = Some(list);
                             }
                         }
-                    })
-                    .response
-                    .accessible_name(if flow == AudioFlow::Output {
-                        "Audio output"
+                    }
+                    edited
+                },
+                |ui| {
+                    if several {
+                        let size = egui::vec2(20.0, ui.spacing().interact_size.y);
+                        ui.add_sized(size, egui::Label::new(format!("{}.", n + 1)));
                     } else {
-                        "Audio input"
-                    });
-            },
+                        row_label(ui, title);
+                    }
+                    let text = if audio::resolve(present, ep).is_some() {
+                        RichText::new(ep.label())
+                    } else {
+                        let text = RichText::new(format!("{} (not connected)", ep.label()));
+                        // Fine as long as another one can be used.
+                        if first.is_some() {
+                            text.weak()
+                        } else {
+                            text.color(WARN)
+                        }
+                    };
+                    egui::ComboBox::from_id_salt(("audio", i, flow == AudioFlow::Output, n))
+                        .selected_text(text)
+                        .width(ui.max_rect().width().min(320.0))
+                        .truncate()
+                        .show_ui(ui, |ui| {
+                            for d in present {
+                                let selected = ep.id.eq_ignore_ascii_case(&d.id);
+                                if !selected && listed(d) {
+                                    continue;
+                                }
+                                if ui.selectable_label(selected, device_name(d)).clicked() {
+                                    let mut list = choices.to_vec();
+                                    list[n] = d.endpoint();
+                                    change = Some(list);
+                                }
+                            }
+                        })
+                        .response
+                        .accessible_name(&name);
+                },
+            );
+            change = edited.or(change);
+        }
+        let more: Vec<_> = present.iter().filter(|d| !listed(d)).collect();
+        ui.add_enabled_ui(!more.is_empty(), |ui| {
+            ui.menu_button("+ Add fallback", |ui| {
+                for d in &more {
+                    if ui.button(device_name(d)).clicked() {
+                        let mut list = choices.to_vec();
+                        list.push(d.endpoint());
+                        change = Some(list);
+                        ui.close();
+                    }
+                }
+            });
+        })
+        .response
+        .on_hover_text(
+            "A device to use if the ones above are not connected. Connect it first to add it.",
+        )
+        .on_disabled_hover_text(
+            "All connected devices are in the list. Connect another one to add it.",
         );
-        if remove {
-            actions.push(Action::SetAudio(i, flow, None));
+        if let Some(list) = change {
+            actions.push(Action::SetAudio(i, flow, list));
         }
     }
 

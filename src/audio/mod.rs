@@ -46,6 +46,16 @@ pub struct AudioDeviceInfo {
     pub is_default: bool,
 }
 
+impl AudioEndpoint {
+    pub fn label(&self) -> &str {
+        if self.name.is_empty() {
+            &self.id
+        } else {
+            &self.name
+        }
+    }
+}
+
 impl AudioDeviceInfo {
     pub fn endpoint(&self) -> AudioEndpoint {
         AudioEndpoint {
@@ -99,6 +109,16 @@ pub fn resolve(present: &[AudioDeviceInfo], want: &AudioEndpoint) -> Option<Reso
         (Some(d), None) => Some(Resolved::ByName(d.id.clone())),
         _ => None,
     }
+}
+
+/// The devices of `choices` that are present, in the order of `choices`.
+pub fn available<'a>(
+    present: &'a [AudioDeviceInfo],
+    choices: &'a [AudioEndpoint],
+) -> impl Iterator<Item = (&'a AudioEndpoint, Resolved)> {
+    choices
+        .iter()
+        .filter_map(|c| Some((c, resolve(present, c)?)))
 }
 
 #[cfg(test)]

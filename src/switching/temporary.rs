@@ -219,7 +219,7 @@ impl<D: DisplayController> Switcher<D> {
                 let handled = std::mem::take(&mut t.handled);
                 let warnings = self.restore_settings(t);
                 if affects_audio {
-                    self.watch_audio(before, |_| None, &audio);
+                    self.watch_audio(before, |_| Vec::new(), &audio);
                 }
                 self.engine
                     .set_active(previous.filter(|_| warnings.is_empty()));
@@ -269,7 +269,7 @@ impl<D: DisplayController> Switcher<D> {
         };
         if let Some(audio) = &mut self.audio {
             for flow in [AudioFlow::Output, AudioFlow::Input] {
-                if p.audio(flow).is_some() {
+                if !p.audio(flow).is_empty() {
                     let ids = audio.defaults(flow)?;
                     anyhow::ensure!(
                         ids.iter().any(Option::is_some),

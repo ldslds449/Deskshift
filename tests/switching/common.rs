@@ -243,13 +243,26 @@ pub(super) fn speakers() -> MockAudio {
     }
 }
 
+/// A profile "Sound" with these devices, most wanted first.
+pub(super) fn audio_list(ids: &[&str], with_layout: bool) -> Config {
+    let mut c = audio_config("", "", with_layout);
+    c.profile_mut_or_create("Sound").audio_output = ids
+        .iter()
+        .map(|id| AudioEndpoint {
+            id: (*id).into(),
+            name: String::new(),
+        })
+        .collect();
+    c
+}
+
 pub(super) fn audio_config(id: &str, name: &str, with_layout: bool) -> Config {
     let mut c = config();
     let p = c.profile_mut_or_create("Sound");
-    p.audio_output = Some(AudioEndpoint {
+    p.audio_output = vec![AudioEndpoint {
         id: id.into(),
         name: name.into(),
-    });
+    }];
     if with_layout {
         p.display = Some(DisplayLayout {
             monitors: vec![test_monitor("MON-B", 0)],
