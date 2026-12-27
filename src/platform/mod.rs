@@ -151,7 +151,7 @@ pub fn activate_profile(
     profile: &crate::config::Profile,
     reapply: bool,
 ) -> Result<()> {
-    let h = find_service().context("Start DeskShift first")?;
+    let h = find_service().context("DeskShift is not running. Start it first.")?;
     let msg = messages().activate_profile;
     anyhow::ensure!(msg != 0, "Could not register the activation message");
     let key = profile.activation_key()?;

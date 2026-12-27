@@ -36,7 +36,7 @@ profile says what to change (display layout, monitor inputs, audio devices).
 | Keyboard / mouse used | Profile → When → **+ Add trigger** | yes |
 | Hotkey pressed | Profile → When → **+ Add trigger** | no, always works |
 | Device unplugged / plugged in | Profile → When → **+ Add trigger** | yes |
-| Manual | Profiles → **Apply now** (save changes first), tray menu, `deskshift-cli apply <profile> --keep` | no |
+| Manual | Profiles → **Apply now** (save changes first), tray menu, [`deskshift.exe --activate <profile>`](reference.md#switching-from-other-programs) | no |
 
 All four kinds are rows of the same list, and a row's kind can be changed
 in place. The profile list on the left summarizes each profile

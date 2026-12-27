@@ -11,7 +11,7 @@ use crate::platform::{self, SingleInstance};
 use crate::rules::RuleEngine;
 use crate::switching::{AUDIO_CHECK_MS, SwitchOutcome, Switcher};
 use crate::tray::{MenuItem, TrayIcon};
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -84,6 +84,27 @@ pub fn open_settings(config_path: &Path) {
     if let Err(e) = cmd.spawn() {
         tracing::error!("cannot start settings window: {e}");
     }
+}
+
+/// Have the running tray app switch to a profile, like its hotkey would.
+pub fn activate(config_path: &Path, name: &str) -> Result<()> {
+    ensure!(
+        !name.is_empty(),
+        "Which profile? Use: deskshift.exe --activate \"<profile name>\""
+    );
+    let config = Config::load(config_path)?;
+    let index = config
+        .profiles
+        .iter()
+        .position(|p| p.name.eq_ignore_ascii_case(name))
+        .with_context(|| format!("There is no profile named '{name}'."))?;
+    let profile = &config.profiles[index];
+    ensure!(
+        profile.has_actions(),
+        "The profile '{}' has no actions yet.",
+        profile.name
+    );
+    platform::activate_profile(index, profile, true)
 }
 
 struct Service {
@@ -593,4 +614,22 @@ pub fn run(config_path: PathBuf) -> Result<()> {
     );
     tracing::info!("DeskShift exiting");
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only requests that are refused before the tray app is asked.
+    #[test]
+    fn bad_activation_requests_are_explained() {
+        let path =
+            std::env::temp_dir().join(format!("deskshift-activate-{}.toml", std::process::id()));
+        std::fs::write(&path, "[[profiles]]\nname = \"Empty\"\n").unwrap();
+        let error = |name| activate(&path, name).unwrap_err().to_string();
+        assert!(error("").contains("Which profile"));
+        assert!(error("Desk A").contains("'Desk A'"));
+        assert!(error("empty").contains("'Empty' has no actions"));
+        std::fs::remove_file(&path).unwrap();
+    }
 }

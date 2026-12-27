@@ -77,6 +77,22 @@ RULES:
 Config file: %APPDATA%\DeskShift\config.toml
 ```
 
+## Switching from other programs
+
+```powershell
+deskshift.exe --activate "Desk A"
+```
+
+This asks the running tray app to switch to a profile, for example from a shortcut, a
+script or a Stream Deck button. It opens no window, works while automatic switching is
+paused, and runs the actions again if the profile is already in use, just like a hotkey.
+Upper and lower case don't matter.
+
+It returns as soon as the request is sent (exit code 0). If the switch itself fails, the
+tray app shows a notification. If the profile doesn't exist, has no actions or DeskShift
+isn't running, a message explains it and the exit code is 1. If the tray app uses another
+config file, add the same `--config <file>`.
+
 ## Files
 
 | Path | Content |

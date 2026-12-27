@@ -65,7 +65,7 @@ This creates two programs in `target\release`:
 
 | File | Purpose |
 | --- | --- |
-| `deskshift.exe` | Tray app. `deskshift.exe --settings` opens the settings window. |
+| `deskshift.exe` | Tray app. `deskshift.exe --settings` opens the settings window, `deskshift.exe --activate "Desk A"` switches to a profile. |
 | `deskshift-cli.exe` | Command-line tool |
 
 Put both in a permanent folder, or build an installer with
