@@ -79,6 +79,10 @@ profile = "To laptop"
 
 ### Hotkeys
 
+Click **Set** (or **Change**), then either press the combination, or tick **Ctrl**, **Alt**,
+**Shift** or **Win**, choose a key from the list and click **Use**. Win can only be chosen,
+not pressed, and Windows keeps many Win combinations for itself.
+
 `deskshift-cli hotkey <profile> Ctrl+Alt+Shift+2` replaces the
 profile's hotkey triggers; `none` removes them.
 

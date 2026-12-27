@@ -155,6 +155,10 @@ enum Action {
     AddRule(String, RuleEvent),
     DeleteRule(usize),
     RecordHotkey(Option<usize>),
+    /// The combination being chosen instead of pressed.
+    ChooseHotkey(Hotkey),
+    /// Take the chosen combination.
+    UseHotkey(usize, Hotkey),
     SetRuleEvent(usize, RuleEvent),
     SetRuleDevice(usize, String),
     SetAllowNoDisplay(usize, bool),
@@ -206,6 +210,8 @@ struct SettingsApp {
     confirm_input: Option<(String, String, InputSource)>,
     /// Hotkey trigger (rule index) whose keys are being recorded.
     recording_hotkey: Option<usize>,
+    /// The combination chosen in the prompt; `vk` is 0 without a key.
+    chosen_hotkey: Hotkey,
     /// Why the last key combination was refused, for the recording prompt.
     hotkey_error: Option<String>,
     audio_out: Vec<AudioDeviceInfo>,
@@ -312,6 +318,7 @@ impl SettingsApp {
             confirm_test: None,
             confirm_input: None,
             recording_hotkey: None,
+            chosen_hotkey: Hotkey::default(),
             hotkey_error: None,
             audio_out: Vec::new(),
             audio_in: Vec::new(),
@@ -500,6 +507,55 @@ impl SettingsApp {
         self.ddc_rx = Some(rx);
     }
 
+    fn record_hotkey(&mut self, rule: usize) {
+        self.recording_hotkey = Some(rule);
+        self.hotkey_error = None;
+        self.chosen_hotkey = self
+            .config
+            .rules
+            .get(rule)
+            .and_then(|r| r.keys)
+            .unwrap_or(Hotkey {
+                ctrl: true,
+                alt: true,
+                ..Default::default()
+            });
+    }
+
+    /// Set the hotkey of a trigger and end the recording. A refused
+    /// combination keeps the prompt open with the reason.
+    fn use_hotkey(&mut self, i: usize, hk: Hotkey) -> bool {
+        let other = |(j, r): &(usize, &Rule)| *j != i && r.active_hotkey() == Some(hk);
+        self.hotkey_error = if let Err(e) = hk.check() {
+            Some(e)
+        } else if crate::config::hotkey::reserved().contains(&hk) {
+            Some(format!(
+                "{hk} is reserved by DeskShift. Try another combination."
+            ))
+        } else {
+            self.config
+                .rules
+                .iter()
+                .enumerate()
+                .find(other)
+                .map(|(_, r)| {
+                    format!(
+                        "{hk} is already used by '{}'. Try another combination.",
+                        r.describe()
+                    )
+                })
+        };
+        if self.hotkey_error.is_some() {
+            return false;
+        }
+        self.recording_hotkey = None;
+        if let Some(rule) = self.config.rules.get_mut(i) {
+            rule.keys = Some(hk);
+            self.set_status(format!("Hotkey set to {hk}. Save to activate it."), false);
+        }
+        true
+    }
+
     /// While recording a hotkey, take the next key press with modifiers.
     fn poll_hotkey(&mut self, ctx: &egui::Context) {
         let Some(i) = self.recording_hotkey else {
@@ -526,7 +582,11 @@ impl SettingsApp {
                 self.recording_hotkey = None;
                 return;
             }
-            // A refused combination keeps the prompt open with the reason.
+            // These move through the prompt's controls.
+            use egui::Key::{Enter, Space, Tab};
+            if !m.ctrl && !m.alt && matches!(key, Tab | Enter | Space) {
+                continue;
+            }
             let Some(hk) = Hotkey::from_parts(m.ctrl, m.alt, m.shift, false, key.name()) else {
                 self.hotkey_error = Some(if m.ctrl || m.alt {
                     format!(
@@ -538,32 +598,9 @@ impl SettingsApp {
                 });
                 continue;
             };
-            if crate::config::hotkey::reserved().contains(&hk) {
-                self.hotkey_error = Some(format!(
-                    "{hk} is reserved by DeskShift. Try another combination."
-                ));
-                continue;
+            if self.use_hotkey(i, hk) {
+                return;
             }
-            if let Some((_, other)) = self
-                .config
-                .rules
-                .iter()
-                .enumerate()
-                .find(|(j, r)| *j != i && r.active_hotkey() == Some(hk))
-            {
-                self.hotkey_error = Some(format!(
-                    "{hk} is already used by '{}'. Try another combination.",
-                    other.describe()
-                ));
-                continue;
-            }
-            self.recording_hotkey = None;
-            self.hotkey_error = None;
-            if let Some(rule) = self.config.rules.get_mut(i) {
-                rule.keys = Some(hk);
-                self.set_status(format!("Hotkey set to {hk}. Save to activate it."), false);
-            }
-            return;
         }
     }
 
@@ -1077,7 +1114,7 @@ impl SettingsApp {
             Action::AddRule(profile, event) => {
                 if event == RuleEvent::Hotkey {
                     self.config.rules.push(Rule::hotkey("", None, &profile));
-                    self.recording_hotkey = Some(self.config.rules.len() - 1);
+                    self.record_hotkey(self.config.rules.len() - 1);
                 } else {
                     self.config
                         .rules
@@ -1113,7 +1150,7 @@ impl SettingsApp {
                 if event == RuleEvent::Hotkey {
                     r.device.clear();
                     r.device_match = DeviceMatch::Exact;
-                    self.recording_hotkey = Some(k);
+                    self.record_hotkey(k);
                 } else {
                     r.keys = None;
                     if self.recording_hotkey == Some(k) {
@@ -1151,9 +1188,14 @@ impl SettingsApp {
                 self.config.rules.remove(k);
                 self.forget_rule_indices();
             }
-            Action::RecordHotkey(k) => {
-                self.recording_hotkey = k;
+            Action::RecordHotkey(Some(k)) => self.record_hotkey(k),
+            Action::RecordHotkey(None) => self.recording_hotkey = None,
+            Action::ChooseHotkey(hk) => {
+                self.chosen_hotkey = hk;
                 self.hotkey_error = None;
+            }
+            Action::UseHotkey(k, hk) => {
+                self.use_hotkey(k, hk);
             }
             Action::StartService => {
                 if let Ok(exe) = std::env::current_exe() {
@@ -1455,6 +1497,7 @@ impl SettingsApp {
             identify_left,
             recording: self.recording_hotkey,
             held: ui.input(|i| i.modifiers),
+            chosen_hotkey: self.chosen_hotkey,
             hotkey_error: self.hotkey_error.clone(),
             auto_switch: self.automation(),
         }
@@ -2761,6 +2804,7 @@ struct TriggerCtx {
     recording: Option<usize>,
     /// Modifiers held right now, previewed while recording a hotkey.
     held: egui::Modifiers,
+    chosen_hotkey: Hotkey,
     hotkey_error: Option<String>,
     auto_switch: bool,
 }
@@ -2919,13 +2963,53 @@ fn key_cap(ui: &mut egui::Ui, text: &str, lit: bool) {
         });
 }
 
-fn hotkey_prompt(ui: &mut egui::Ui, cx: &TriggerCtx, actions: &mut Vec<Action>) {
-    prompt_box(ui, "Press the new hotkey", |ui| {
+/// Put a hotkey together with the mouse. Also allows Win, which can't be
+/// recorded, and keys the keyboard doesn't have.
+fn hotkey_chooser(ui: &mut egui::Ui, k: usize, chosen: Hotkey, actions: &mut Vec<Action>) {
+    let mut hk = chosen;
+    ui.horizontal_wrapped(|ui| {
+        ui.checkbox(&mut hk.ctrl, "Ctrl");
+        ui.checkbox(&mut hk.alt, "Alt");
+        ui.checkbox(&mut hk.shift, "Shift");
+        ui.checkbox(&mut hk.win, "Win")
+            .on_hover_text("Windows keeps many Win combinations for itself, such as Win+L.");
+        let key = crate::config::hotkey::key_name(hk.vk);
+        egui::ComboBox::from_id_salt("hotkey_key")
+            .selected_text(key.as_deref().unwrap_or("Choose a key"))
+            .height(280.0)
+            .show_ui(ui, |ui| {
+                for (vk, name) in crate::config::hotkey::keys() {
+                    ui.selectable_value(&mut hk.vk, vk, name);
+                }
+            })
+            .response
+            .accessible_name("Key");
+        let ready = hk.check();
+        let label = if ready.is_ok() {
+            format!("Use {hk}")
+        } else {
+            "Use".into()
+        };
+        if ui
+            .add_enabled(ready.is_ok(), egui::Button::new(label))
+            .on_disabled_hover_text("Tick Ctrl, Alt or Win and choose a key.")
+            .clicked()
+        {
+            actions.push(Action::UseHotkey(k, hk));
+        }
+    });
+    if hk != chosen {
+        actions.push(Action::ChooseHotkey(hk));
+    }
+}
+
+fn hotkey_prompt(ui: &mut egui::Ui, k: usize, cx: &TriggerCtx, actions: &mut Vec<Action>) {
+    prompt_box(ui, "Press or choose the new hotkey", |ui| {
         ui.label(
             "Hold Ctrl or Alt (Shift is optional), then press a letter, digit, F-key or arrow key.",
         );
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let m = cx.held;
             key_cap(ui, "Ctrl", m.ctrl);
             ui.weak("+");
@@ -2937,12 +3021,15 @@ fn hotkey_prompt(ui: &mut egui::Ui, cx: &TriggerCtx, actions: &mut Vec<Action>) 
             ui.add_space(8.0);
             ui.weak("e.g. Ctrl + Alt + 1");
         });
+        ui.add_space(8.0);
+        ui.label("Or choose the keys here:");
+        hotkey_chooser(ui, k, cx.chosen_hotkey, actions);
         if let Some(err) = &cx.hotkey_error {
             ui.add_space(4.0);
             ui.colored_label(WARN, err);
         }
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Cancel").clicked() {
                 actions.push(Action::RecordHotkey(None));
             }
@@ -3167,16 +3254,20 @@ fn trigger_row(
             if r.event == RuleEvent::Hotkey {
                 if cx.recording == Some(k) {
                     ui.spinner();
-                    ui.label(RichText::new("Recording...").strong().color(accent(ui)));
+                    ui.label(
+                        RichText::new("Waiting for the keys...")
+                            .strong()
+                            .color(accent(ui)),
+                    );
                 } else {
                     match r.keys {
                         Some(hk) => ui.label(RichText::new(hk.to_string()).monospace().strong()),
                         None => ui.colored_label(WARN, "no keys"),
                     };
-                    let text = if r.keys.is_some() { "Change" } else { "Record" };
+                    let text = if r.keys.is_some() { "Change" } else { "Set" };
                     if ui
                         .button(text)
-                        .on_hover_text("Press a combination such as Ctrl+Alt+Shift+2")
+                        .on_hover_text("Press or choose a combination such as Ctrl+Alt+Shift+2")
                         .clicked()
                     {
                         actions.push(Action::RecordHotkey(Some(k)));
@@ -3288,7 +3379,7 @@ fn trigger_row(
         ui.colored_label(WARN, format!("Other apps may use {hk} too, and will not receive it while DeskShift is running. Add both Ctrl and Alt to avoid this."));
     }
     if cx.recording == Some(k) {
-        hotkey_prompt(ui, cx, actions);
+        hotkey_prompt(ui, k, cx, actions);
     } else if cx.identifying == Some(IdentifyTarget::Rule(k)) {
         identify_prompt(ui, r.event, cx, actions);
     } else if r.event.is_device() && !r.device.is_empty() {

@@ -28,6 +28,22 @@ fn parse_and_format() {
 }
 
 #[test]
+fn every_listed_key_can_be_saved() {
+    let all: Vec<_> = keys().collect();
+    assert_eq!(all.len(), 26 + 10 + 24 + NAMED.len() + 10);
+    for (vk, name) in all {
+        let hk = Hotkey {
+            ctrl: true,
+            win: true,
+            vk,
+            ..Default::default()
+        };
+        assert_eq!(hk.check(), Ok(()));
+        assert_eq!(Hotkey::parse(&hk.to_string()), Ok(hk), "{name}");
+    }
+}
+
+#[test]
 fn rejects_bad_hotkeys() {
     assert!(Hotkey::parse("Shift+1").is_err());
     assert!(Hotkey::parse("1").is_err());

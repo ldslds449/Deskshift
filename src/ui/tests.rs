@@ -94,6 +94,7 @@ fn profile_summary_wraps_inside_sidebar() {
 #[test]
 fn plug_triggers_fit_narrow_and_wide_cards() {
     let cx = TriggerCtx {
+        chosen_hotkey: Hotkey::default(),
         device_rules: vec![],
         checking: false,
         devices: vec![("mouse".into(), "Long device name ".repeat(12))],
@@ -167,6 +168,7 @@ fn check_settings_layouts() {
     p.audio_input = p.audio_output[..1].to_vec();
     app.config.rules = vec![Rule::device("", RuleEvent::Connected, "mouse", "Desk")];
     app.config.rules[0].at_startup = true;
+    app.config.rules.push(Rule::hotkey("", None, "Desk"));
     p.display = Some(crate::display::DisplayLayout {
         monitors: vec![crate::display::layout::test_monitor("0", 0)],
     });
@@ -194,6 +196,7 @@ fn check_settings_layouts() {
                     work::Done::Tested(Err(anyhow::anyhow!("")))
                 })
             });
+            app.recording_hotkey = (page == 0).then_some(1);
             app.confirm_delete = (page == 3).then_some(0);
             app.confirm_close = page == 4;
             app.confirm_input =
@@ -398,4 +401,63 @@ fn background_work_holds_switching_until_its_result_is_handled() {
     }));
     app.finish_work();
     assert!(app.work.is_none() && app.test.is_none());
+}
+
+#[test]
+fn a_hotkey_can_be_chosen_or_pressed() {
+    let cc = eframe::CreationContext::_new_kittest(egui::Context::default());
+    let mut app = SettingsApp::new(&cc, "target/ui-test-unused.toml".into());
+    let ctx = &cc.egui_ctx;
+    let hk = |s: &str| Hotkey::parse(s).unwrap();
+    app.config.rules = vec![
+        Rule::hotkey("", Some(hk("Ctrl+Alt+1")), "A"),
+        Rule::hotkey("", None, "B"),
+    ];
+    app.apply(ctx, Action::RecordHotkey(Some(1)));
+    // Starts with a combination that is rarely taken, without a key.
+    assert!(app.chosen_hotkey.ctrl && app.chosen_hotkey.alt && app.chosen_hotkey.vk == 0);
+    // Refused ones keep the prompt open.
+    for refused in [
+        app.chosen_hotkey,
+        hk("Ctrl+Alt+Shift+F12"),
+        hk("Ctrl+Alt+1"),
+    ] {
+        app.apply(ctx, Action::UseHotkey(1, refused));
+        assert!(app.hotkey_error.is_some() && app.recording_hotkey == Some(1));
+        assert_eq!(app.config.rules[1].keys, None);
+    }
+    app.apply(ctx, Action::ChooseHotkey(hk("Win+F9")));
+    assert!(app.hotkey_error.is_none());
+    app.apply(ctx, Action::UseHotkey(1, app.chosen_hotkey));
+    assert_eq!(app.config.rules[1].keys, Some(hk("Win+F9")));
+    assert!(app.recording_hotkey.is_none());
+
+    // Changing it starts with the current one.
+    app.apply(ctx, Action::RecordHotkey(Some(1)));
+    assert_eq!(app.chosen_hotkey, hk("Win+F9"));
+    let mut press = |key, modifiers| {
+        let events = vec![egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        }];
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |ui| app.poll_hotkey(ui.ctx()))
+            .drop_without_applying_deltas();
+        (app.hotkey_error.is_some(), app.config.rules[1].keys)
+    };
+    // Moving through the controls is not an attempt.
+    let none = egui::Modifiers::NONE;
+    assert_eq!(press(egui::Key::Tab, none), (false, Some(hk("Win+F9"))));
+    assert_eq!(press(egui::Key::A, none), (true, Some(hk("Win+F9"))));
+    let ctrl_alt = egui::Modifiers::CTRL | egui::Modifiers::ALT;
+    assert_eq!(
+        press(egui::Key::B, ctrl_alt),
+        (false, Some(hk("Ctrl+Alt+B")))
+    );
 }

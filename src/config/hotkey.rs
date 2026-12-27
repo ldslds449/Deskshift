@@ -34,7 +34,17 @@ const NAMED: &[(&str, u32)] = &[
     ("Pause", 0x13),
 ];
 
-fn key_name(vk: u32) -> Option<String> {
+/// Every key a hotkey can use, in the order to list them.
+pub fn keys() -> impl Iterator<Item = (u32, String)> {
+    (0x41..=0x5A)
+        .chain(0x30..=0x39)
+        .chain(0x70..=0x87)
+        .chain(NAMED.iter().map(|(_, vk)| *vk))
+        .chain(0x60..=0x69)
+        .filter_map(|vk| Some((vk, key_name(vk)?)))
+}
+
+pub fn key_name(vk: u32) -> Option<String> {
     match vk {
         0x30..=0x39 | 0x41..=0x5A => Some(char::from_u32(vk)?.to_string()),
         0x60..=0x69 => Some(format!("Numpad{}", vk - 0x60)),
